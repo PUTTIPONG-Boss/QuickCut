@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>quickcut</title>
+<style>
+  :root{
+    --bg:#0a0d0a; --panel:#0d110d; --line:#1f2a1f; --text:#c8f5c8; --dim:#5f8a5f;
+    --accent:#39ff6a; --amber:#ffb000; --err:#ff5555;
+    --sel:rgba(57,255,106,.10); --wave:#2f5a35; --waveSel:#39ff6a;
+    --mono:"Cascadia Mono","Cascadia Code",Consolas,"Lucida Console",monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:13px/1.5 var(--mono);user-select:none}
+  body{display:flex;flex-direction:column;overflow:hidden}
+  ::selection{background:var(--accent);color:var(--bg)}
+  /* subtle scanlines */
+  body::after{content:"";pointer-events:none;position:fixed;inset:0;z-index:20;
+    background:repeating-linear-gradient(0deg,rgba(0,0,0,.18) 0 1px,transparent 1px 3px)}
+  header{display:flex;align-items:center;gap:12px;padding:8px 14px;border-bottom:1px solid var(--line)}
+  .prompt{color:var(--accent)} .prompt i{color:var(--dim);font-style:normal}
+  header .file{color:var(--amber);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+  .cur::after{content:"█";color:var(--accent);animation:blink 1s steps(1) infinite;margin-left:2px}
+  @keyframes blink{50%{opacity:0}}
+  button,select,input{font:inherit;color:var(--text);background:transparent;border:0;padding:2px 4px;border-radius:0}
+  button{cursor:pointer;color:var(--accent)}
+  button::before{content:"[ ";color:var(--dim)} button::after{content:" ]";color:var(--dim)}
+  button:hover{background:var(--accent);color:var(--bg)}
+  button:hover::before,button:hover::after{color:var(--bg)}
+  button.primary{color:var(--bg);background:var(--accent);font-weight:700}
+  button.primary::before,button.primary::after{color:var(--bg)}
+  button.primary:hover{background:var(--amber)}
+  button:disabled{opacity:.4;cursor:default}
+  select{border:1px solid var(--line);background:var(--panel);padding:2px 6px;cursor:pointer}
+  select:focus,input:focus{outline:1px solid var(--accent)}
+  option{background:var(--panel)}
+  main{flex:1;display:flex;flex-direction:column;min-height:0;position:relative}
+  #drop{position:absolute;inset:14px;border:1px dashed var(--dim);display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:6px;color:var(--dim);cursor:pointer;white-space:pre}
+  #drop:hover{border-color:var(--accent)}
+  #drop .big{font-size:16px;color:var(--accent)}
+  #drop.hidden{display:none}
+  body.dragging #overlay{display:flex}
+  #overlay{display:none;position:fixed;inset:0;background:rgba(10,13,10,.92);z-index:10;align-items:center;
+    justify-content:center;font-size:18px;color:var(--accent);border:2px dashed var(--accent)}
+  #editor{display:none;flex:1;flex-direction:column;min-height:0;padding:10px 14px;gap:8px}
+  #editor.on{display:flex}
+  .box{border:1px solid var(--line);position:relative}
+  .box > .lbl{position:absolute;top:-9px;left:10px;background:var(--bg);padding:0 6px;color:var(--dim);font-size:11px;z-index:1}
+  #videoBox{flex:1;min-height:0;display:none;align-items:center;justify-content:center;background:#000}
+  #videoBox.on{display:flex}
+  video{max-width:100%;max-height:100%}
+  #waveWrap{height:170px;background:var(--panel);flex:none}
+  body:not(.video) #waveWrap{flex:1;height:auto;min-height:160px}
+  canvas{display:block;width:100%;height:100%;cursor:text}
+  #ruler{height:16px;flex:none;position:relative;color:var(--dim);font-size:10px;overflow:hidden}
+  .bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .bar .sp{flex:1}
+  .tbox{display:flex;align-items:center;gap:4px;color:var(--dim)}
+  .tbox input{width:96px;text-align:center;color:var(--amber);border-bottom:1px dashed var(--dim)}
+  .len{color:var(--amber);min-width:84px}
+  label.chk{display:flex;align-items:center;gap:4px;color:var(--dim);cursor:pointer}
+  label.chk input{display:none}
+  label.chk span::before{content:"[ ] "} label.chk input:checked + span{color:var(--accent)}
+  label.chk input:checked + span::before{content:"[x] "}
+  #statusBar{display:flex;gap:16px;border-top:1px solid var(--line);padding:4px 14px;font-size:12px;color:var(--dim)}
+  #status{color:var(--text)} #status.err{color:var(--err)} #status::before{content:"> ";color:var(--accent)}
+  #statusBar .sp{flex:1}
+  #result{display:none;align-items:center;gap:10px;padding:6px 10px}
+  #result.on{display:flex}
+  #chip{border:1px solid var(--accent);color:var(--accent);padding:2px 8px;cursor:grab}
+  #chip:hover{background:var(--accent);color:var(--bg)}
+  #chip:active{cursor:grabbing}
+  .hint{color:var(--dim);font-size:11px}
+  kbd{color:var(--amber);font-family:inherit}
+</style>
+</head>
+<body>
+<div id="overlay">&gt;&gt; drop file to load &lt;&lt;</div>
+<header>
+  <span class="prompt">quickcut<i>@local</i>:~$</span>
+  <span class="file cur" id="fname">waiting for input</span>
+  <button id="openBtn">open</button>
+  <input type="file" id="fileIn" accept="audio/*,video/*" hidden>
+</header>
+<main>
+  <div id="drop"><div class="big">&gt; drag &amp; drop a file here_</div>
+<div>  supported: mp3 wav m4a ogg flac mp4 webm mov</div>
+<div>  or click to browse</div></div>
+  <section id="editor">
+    <div id="videoBox" class="box"><span class="lbl">preview</span><video id="vid" playsinline></video></div>
+    <div id="waveWrap" class="box"><span class="lbl">waveform</span><canvas id="cv"></canvas></div>
+    <div id="ruler"></div>
+    <div class="bar">
+      <button id="playBtn" title="Space">play sel</button>
+      <button id="playAllBtn" title="Shift+Space">play from cursor</button>
+      <div class="tbox">in:<input id="tStart" spellcheck="false"><button id="setIn" title="I">set</button></div>
+      <div class="tbox">out:<input id="tEnd" spellcheck="false"><button id="setOut" title="O">set</button></div>
+      <div class="tbox">len:<span class="len" id="tLen">--</span></div>
+      <span class="sp"></span>
+      <label class="chk"><input type="checkbox" id="fadeIn"><span>fade-in</span></label>
+      <label class="chk"><input type="checkbox" id="fadeOut"><span>fade-out</span></label>
+      <select id="fmt"></select>
+      <button class="primary" id="exportBtn">export</button>
+    </div>
+    <div id="result" class="box"><span class="lbl">output</span>
+      <span class="hint">done -&gt;</span>
+      <span id="chip" draggable="true" title="drag me to Desktop / a folder"><span id="chipName"></span></span>
+      <span class="hint">drag to a folder, or</span>
+      <button id="saveBtn">save as</button>
+    </div>
+    <div class="hint">
+      drag=select · drag edge=adjust · click=seek · wheel=zoom · shift+wheel=pan ·
+      <kbd>space</kbd> play/stop · <kbd>i</kbd>/<kbd>o</kbd> set in/out · <kbd>←</kbd><kbd>→</kbd> ±1s (shift ±0.1s) ·
+      <kbd>z</kbd> zoom to sel · <kbd>0</kbd> fit · <kbd>ctrl+s</kbd> export
+    </div>
+  </section>
+</main>
+<div id="statusBar"><span id="status">ready.</span><span class="sp"></span><span id="info"></span></div>
+
+<script>
+(() => {
+const $ = id => document.getElementById(id);
+const cv = $('cv'), ctx = cv.getContext('2d'), vid = $('vid');
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+let AC = null;
+let file = null, isVideo = false, buffer = null, duration = 0;
+let peaks = null;
+let sel = [0, 0], cursor = 0, view = [0, 1];
+let playing = null;
+let resultBlob = null, resultName = '', resultURL = null;
+const BLOCK = 256;
+
+// ---------- helpers ----------
+const fmtT = s => {
+  s = Math.max(0, s);
+  const m = Math.floor(s / 60), sec = s - m * 60;
+  return `${String(m).padStart(2,'0')}:${sec.toFixed(3).padStart(6,'0')}`;
+};
+const parseT = str => {
+  const p = String(str).trim().split(':').map(Number);
+  if (p.some(isNaN)) return null;
+  return p.reduce((a, v) => a * 60 + v, 0);
+};
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const status = (t, err) => { $('status').textContent = t || ''; $('status').classList.toggle('err', !!err); };
+const baseName = () => file.name.replace(/\.[^.]+$/, '');
+
+// ---------- loading ----------
+async function load(f) {
+  if (!f) return;
+  stop();
+  file = f; isVideo = f.type.startsWith('video') || /\.(mp4|mov|mkv|webm|avi|m4v)$/i.test(f.name);
+  $('fname').textContent = f.name;
+  $('drop').classList.add('hidden');
+  $('editor').classList.add('on');
+  $('result').classList.remove('on');
+  document.body.classList.toggle('video', isVideo);
+  $('videoBox').classList.toggle('on', isVideo);
+  buffer = null; peaks = null;
+  status('loading...');
+  AC = AC || new AudioContext({ sampleRate: 48000 });   // 48k: max rate the MP3 encoder supports
+
+  if (isVideo) {
+    if (vid.src) URL.revokeObjectURL(vid.src);
+    vid.src = URL.createObjectURL(f);
+    await new Promise((res, rej) => { vid.onloadedmetadata = res; vid.onerror = () => rej(new Error('error: cannot play this video')); })
+      .catch(e => { status(e.message, true); throw e; });
+    duration = vid.duration;
+  }
+  try {
+    const ab = await f.arrayBuffer();
+    buffer = await AC.decodeAudioData(ab);
+    if (!isVideo) duration = buffer.duration;
+    buildPeaks();
+  } catch (e) {
+    if (!isVideo) { status('error: unsupported format', true); return; }
+  }
+  sel = [0, duration]; cursor = 0; view = [0, duration];
+  buildFormats();
+  syncInputs(); draw();
+  status(`loaded ${f.name}`);
+  $('info').textContent = `${fmtT(duration)} | ${buffer ? buffer.sampleRate + 'Hz ' + buffer.numberOfChannels + 'ch' : 'no audio'} | ${(f.size / 1048576).toFixed(1)}MB`;
+}
+
+function buildPeaks() {
+  const n = buffer.length, blocks = Math.ceil(n / BLOCK);
+  const mn = new Float32Array(blocks), mx = new Float32Array(blocks);
+  const chs = [...Array(buffer.numberOfChannels)].map((_, i) => buffer.getChannelData(i));
+  for (let b = 0; b < blocks; b++) {
+    let lo = 1, hi = -1;
+    const s = b * BLOCK, e = Math.min(n, s + BLOCK);
+    for (const ch of chs) for (let i = s; i < e; i++) { const v = ch[i]; if (v < lo) lo = v; if (v > hi) hi = v; }
+    mn[b] = lo; mx[b] = hi;
+  }
+  peaks = { mn, mx };
+}
+
+function buildFormats() {
+  const f = $('fmt'); f.innerHTML = '';
+  const opts = [];
+  if (isVideo) opts.push(['video', 'video .' + (pickVideoMime().includes('mp4') ? 'mp4' : 'webm')]);
+  if (buffer) opts.push(['mp3-192', 'mp3 192k'], ['mp3-320', 'mp3 320k'], ['mp3-128', 'mp3 128k'], ['wav', 'wav lossless']);
+  for (const [v, t] of opts) f.add(new Option(isVideo && v !== 'video' ? 'audio only: ' + t : t, v));
+  const saved = localStorage.getItem('qc-fmt-' + (isVideo ? 'v' : 'a'));
+  if (saved && opts.some(o => o[0] === saved)) f.value = saved;
+}
+$('fmt').onchange = () => localStorage.setItem('qc-fmt-' + (isVideo ? 'v' : 'a'), $('fmt').value);
+
+// ---------- drawing ----------
+function resize() {
+  const r = cv.getBoundingClientRect(), d = devicePixelRatio || 1;
+  cv.width = Math.max(1, r.width * d); cv.height = Math.max(1, r.height * d);
+  draw();
+}
+const tToX = t => (t - view[0]) / (view[1] - view[0]) * cv.width;
+const xToT = x => view[0] + x / cv.width * (view[1] - view[0]);
+
+function draw() {
+  const W = cv.width, H = cv.height, d = devicePixelRatio || 1;
+  ctx.clearRect(0, 0, W, H);
+  if (!duration) return;
+  const cSel = css('--sel'), cWave = css('--wave'), cWaveSel = css('--waveSel'), cAcc = css('--accent'), cAmb = css('--amber');
+  const x0 = tToX(sel[0]), x1 = tToX(sel[1]);
+  ctx.fillStyle = cSel; ctx.fillRect(x0, 0, x1 - x0, H);
+
+  // grid
+  ctx.fillStyle = 'rgba(57,255,106,.06)';
+  for (let y = 0; y < H; y += 12 * d) ctx.fillRect(0, y, W, 1);
+
+  const mid = H / 2;
+  if (peaks) {
+    const sr = buffer.sampleRate;
+    const spp = (view[1] - view[0]) * sr / W;
+    const chs = spp < BLOCK ? [...Array(buffer.numberOfChannels)].map((_, i) => buffer.getChannelData(i)) : null;
+    const step = 3 * d;                                     // blocky "terminal" columns
+    for (let x = 0; x < W; x += step) {
+      const s = Math.floor(view[0] * sr + x * spp), e = Math.max(s + 1, Math.floor(view[0] * sr + (x + step) * spp));
+      let lo = 1, hi = -1;
+      if (chs) {
+        for (const ch of chs) for (let i = Math.max(0, s); i < Math.min(ch.length, e); i++) { const v = ch[i]; if (v < lo) lo = v; if (v > hi) hi = v; }
+      } else {
+        const bs = Math.floor(s / BLOCK), be = Math.min(peaks.mn.length, Math.ceil(e / BLOCK));
+        for (let b = Math.max(0, bs); b < be; b++) { if (peaks.mn[b] < lo) lo = peaks.mn[b]; if (peaks.mx[b] > hi) hi = peaks.mx[b]; }
+      }
+      if (hi < lo) continue;
+      const t = xToT(x);
+      ctx.fillStyle = t >= sel[0] && t <= sel[1] ? cWaveSel : cWave;
+      const y1 = mid - hi * mid * .9, y2 = mid - lo * mid * .9;
+      ctx.fillRect(x, y1, step - d, Math.max(d, y2 - y1));
+    }
+  } else {
+    ctx.fillStyle = css('--dim'); ctx.font = `${12 * d}px ${css('--mono')}`;
+    ctx.fillText('-- no waveform data (selection still works) --', 12 * d, mid);
+  }
+  // in/out markers
+  ctx.fillStyle = cAcc; ctx.font = `bold ${10 * d}px ${css('--mono')}`;
+  ctx.fillRect(x0 - d / 2, 0, d, H); ctx.fillRect(x1 - d / 2, 0, d, H);
+  ctx.fillText('[', x0 + 2 * d, 11 * d); ctx.fillText(']', x1 - 8 * d, 11 * d);
+  // cursor
+  const cx = tToX(cursor);
+  ctx.fillStyle = cAmb; ctx.fillRect(cx - d / 2, 0, d, H);
+  drawRuler();
+}
+
+function drawRuler() {
+  const r = $('ruler'); r.innerHTML = '';
+  const span = view[1] - view[0], w = r.clientWidth;
+  const steps = [0.01, 0.05, 0.1, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800];
+  const step = steps.find(s => w / (span / s) > 80) || 3600;
+  for (let t = Math.ceil(view[0] / step) * step; t <= view[1]; t += step) {
+    const el = document.createElement('span');
+    el.style.cssText = `position:absolute;left:${(t - view[0]) / span * 100}%;transform:translateX(-50%)`;
+    el.textContent = '|' + (step < 1 ? fmtT(t) : fmtT(t).replace(/\.000$/, ''));
+    r.appendChild(el);
+  }
+}
+
+function syncInputs() {
+  if (document.activeElement !== $('tStart')) $('tStart').value = fmtT(sel[0]);
+  if (document.activeElement !== $('tEnd')) $('tEnd').value = fmtT(sel[1]);
+  $('tLen').textContent = fmtT(sel[1] - sel[0]);
+}
+
+// ---------- mouse on waveform ----------
+let drag = null;
+cv.addEventListener('mousedown', e => {
+  if (!duration) return;
+  const d = devicePixelRatio || 1, x = e.offsetX * d, t = clamp(xToT(x), 0, duration);
+  const near = px => Math.abs(px - x) < 7 * d;
+  if (near(tToX(sel[0]))) drag = { mode: 'start' };
+  else if (near(tToX(sel[1]))) drag = { mode: 'end' };
+  else drag = { mode: 'new', t0: t, moved: false };
+});
+window.addEventListener('mousemove', e => {
+  if (!duration) return;
+  const d = devicePixelRatio || 1, r = cv.getBoundingClientRect();
+  const x = (e.clientX - r.left) * d, t = clamp(xToT(x), 0, duration);
+  if (!drag) {
+    if (e.target === cv) {
+      const near = Math.abs(tToX(sel[0]) - x) < 7 * d || Math.abs(tToX(sel[1]) - x) < 7 * d;
+      cv.style.cursor = near ? 'ew-resize' : 'text';
+    }
+    return;
+  }
+  if (drag.mode === 'start') sel[0] = Math.min(t, sel[1]);
+  else if (drag.mode === 'end') sel[1] = Math.max(t, sel[0]);
+  else { if (Math.abs(t - drag.t0) * cv.width / (view[1] - view[0]) > 3 * d) drag.moved = true;
+         if (drag.moved) sel = [Math.min(drag.t0, t), Math.max(drag.t0, t)]; }
+  syncInputs(); draw();
+});
+window.addEventListener('mouseup', () => {
+  if (!drag) return;
+  if (drag.mode === 'new' && !drag.moved) seek(drag.t0);
+  drag = null; draw();
+});
+cv.addEventListener('wheel', e => {
+  if (!duration) return;
+  e.preventDefault();
+  const d = devicePixelRatio || 1, t = xToT(e.offsetX * d);
+  if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+    const span = view[1] - view[0], dt = (e.deltaX || e.deltaY) / 500 * span;
+    view = [view[0] + dt, view[1] + dt];
+  } else {
+    const k = e.deltaY > 0 ? 1.25 : 0.8;
+    const span = clamp((view[1] - view[0]) * k, 0.05, duration);
+    const f = (t - view[0]) / (view[1] - view[0]);
+    view = [t - f * span, t - f * span + span];
+  }
+  fixView(); draw();
+}, { passive: false });
+function fixView() {
+  const span = Math.min(duration, view[1] - view[0]);
+  if (view[0] < 0) view = [0, span];
+  if (view[1] > duration) view = [duration - span, duration];
+}
+
+// ---------- playback ----------
+function seek(t) {
+  const wasPlaying = !!playing || (isVideo && !vid.paused);
+  stop();
+  cursor = clamp(t, 0, duration);
+  if (isVideo) vid.currentTime = cursor;
+  if (wasPlaying) play(cursor, duration);
+  draw();
+}
+function play(from, to) {
+  stop();
+  if (to - from < 0.01) return;
+  cursor = from;
+  if (isVideo) {
+    vid.currentTime = from; vid.play();
+    playing = { video: true, to };
+  } else {
+    AC.resume();
+    const src = AC.createBufferSource();
+    src.buffer = buffer; src.connect(AC.destination);
+    src.start(0, from, to - from);
+    playing = { src, t0: AC.currentTime, from, to };
+    src.onended = () => { if (playing && playing.src === src) { playing = null; setPlayLabel(); draw(); } };
+  }
+  setPlayLabel(); tick();
+}
+function stop() {
+  if (!playing) { if (isVideo && !vid.paused) vid.pause(); return; }
+  if (playing.src) { try { playing.src.stop(); } catch {} }
+  if (playing.video) vid.pause();
+  playing = null; setPlayLabel();
+}
+function tick() {
+  if (!playing) return;
+  if (playing.video) {
+    cursor = vid.currentTime;
+    if (cursor >= playing.to || vid.paused) { vid.pause(); playing = null; setPlayLabel(); }
+  } else cursor = playing.from + (AC.currentTime - playing.t0);
+  if (cursor > view[1] || cursor < view[0]) { const span = view[1] - view[0]; view = [cursor, cursor + span]; fixView(); }
+  draw();
+  if (playing) requestAnimationFrame(tick);
+}
+function setPlayLabel() { $('playBtn').textContent = playing ? 'stop' : 'play sel'; }
+$('playBtn').onclick = () => playing ? stop() : play(sel[0], sel[1]);
+$('playAllBtn').onclick = () => playing ? stop() : play(cursor, duration);
+
+// ---------- selection controls ----------
+const setIn = () => { sel[0] = Math.min(cursor, sel[1]); syncInputs(); draw(); };
+const setOut = () => { sel[1] = Math.max(cursor, sel[0]); syncInputs(); draw(); };
+$('setIn').onclick = setIn; $('setOut').onclick = setOut;
+for (const [id, i] of [['tStart', 0], ['tEnd', 1]]) {
+  const el = $(id);
+  const apply = () => {
+    const v = parseT(el.value);
+    if (v != null) { sel[i] = clamp(v, 0, duration); if (sel[0] > sel[1]) sel.reverse(); }
+    el.blur(); syncInputs(); draw();
+  };
+  el.addEventListener('keydown', e => { if (e.key === 'Enter') apply(); if (e.key === 'Escape') { el.blur(); syncInputs(); } e.stopPropagation(); });
+  el.addEventListener('change', apply);
+}
+
+window.addEventListener('keydown', e => {
+  if (!duration || e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  const k = e.key.toLowerCase();
+  if (e.code === 'Space') { e.preventDefault(); playing ? stop() : (e.shiftKey ? play(cursor, duration) : play(sel[0], sel[1])); }
+  else if (k === 'i') setIn();
+  else if (k === 'o') setOut();
+  else if (e.key === 'ArrowLeft') seek(cursor - (e.shiftKey ? 0.1 : 1));
+  else if (e.key === 'ArrowRight') seek(cursor + (e.shiftKey ? 0.1 : 1));
+  else if (k === 'z') { const pad = (sel[1] - sel[0]) * 0.1 || 1; view = [sel[0] - pad, sel[1] + pad]; fixView(); draw(); }
+  else if (k === '0') { view = [0, duration]; draw(); }
+  else if (k === 's' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); doExport(); }
+  else if (k === 'enter') doExport();
+});
+
+// ---------- export ----------
+function sliceSamples() {
+  const sr = buffer.sampleRate;
+  const s = Math.floor(sel[0] * sr), e = Math.min(buffer.length, Math.ceil(sel[1] * sr));
+  const chans = [...Array(Math.min(2, buffer.numberOfChannels))].map((_, i) => buffer.getChannelData(i).slice(s, e));
+  const n = e - s;
+  const fade = Math.min(Math.floor(sr * 1.0), Math.floor(n / 2));   // 1s fades
+  for (const ch of chans) {
+    if ($('fadeIn').checked) for (let i = 0; i < fade; i++) ch[i] *= i / fade;
+    if ($('fadeOut').checked) for (let i = 0; i < fade; i++) ch[n - 1 - i] *= i / fade;
+  }
+  return { chans, sr, n };
+}
+const toI16 = f => { const o = new Int16Array(f.length); for (let i = 0; i < f.length; i++) { const v = clamp(f[i], -1, 1); o[i] = v < 0 ? v * 0x8000 : v * 0x7fff; } return o; };
+
+function encodeWav({ chans, sr, n }) {
+  const nc = chans.length, bytes = n * nc * 2, buf = new ArrayBuffer(44 + bytes), v = new DataView(buf);
+  const w = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  w(0, 'RIFF'); v.setUint32(4, 36 + bytes, true); w(8, 'WAVE'); w(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, nc, true); v.setUint32(24, sr, true);
+  v.setUint32(28, sr * nc * 2, true); v.setUint16(32, nc * 2, true); v.setUint16(34, 16, true);
+  w(36, 'data'); v.setUint32(40, bytes, true);
+  let o = 44;
+  for (let i = 0; i < n; i++) for (let c = 0; c < nc; c++) {
+    const s = clamp(chans[c][i], -1, 1); v.setInt16(o, s < 0 ? s * 0x8000 : s * 0x7fff, true); o += 2;
+  }
+  return new Blob([buf], { type: 'audio/wav' });
+}
+
+let lamePromise = null;
+function loadLame() {
+  return lamePromise ||= new Promise((res, rej) => {
+    if (window.lamejs) return res();
+    const s = document.createElement('script');
+    s.src = 'lame.min.js';
+    s.onload = res; s.onerror = () => { lamePromise = null; rej(new Error('cannot load mp3 encoder - try wav')); };
+    document.head.appendChild(s);
+  });
+}
+async function encodeMp3({ chans, sr, n }, kbps, onProg) {
+  await loadLame();
+  const nc = chans.length, enc = new lamejs.Mp3Encoder(nc, sr, kbps), out = [];
+  const L = toI16(chans[0]), R = nc > 1 ? toI16(chans[1]) : null;
+  const CH = 1152 * 40;
+  for (let i = 0; i < n; i += CH) {
+    const b = R ? enc.encodeBuffer(L.subarray(i, i + CH), R.subarray(i, i + CH)) : enc.encodeBuffer(L.subarray(i, i + CH));
+    if (b.length) out.push(new Uint8Array(b));
+    if ((i / CH) % 20 === 0) { onProg(i / n); await new Promise(r => setTimeout(r)); }
+  }
+  const f = enc.flush(); if (f.length) out.push(new Uint8Array(f));
+  return new Blob(out, { type: 'audio/mpeg' });
+}
+
+function pickVideoMime() {
+  const c = ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+  return c.find(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || 'video/webm';
+}
+async function recordVideo(onProg) {
+  const mime = pickVideoMime();
+  stop();
+  vid.currentTime = sel[0];
+  await new Promise(r => vid.addEventListener('seeked', r, { once: true }));
+  const stream = vid.captureStream ? vid.captureStream() : vid.mozCaptureStream();
+  const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 8e6 });
+  const parts = [];
+  rec.ondataavailable = e => e.data.size && parts.push(e.data);
+  const done = new Promise(r => rec.onstop = r);
+  rec.start(250);
+  await vid.play();
+  await new Promise(r => {
+    const f = () => {
+      onProg((vid.currentTime - sel[0]) / (sel[1] - sel[0]));
+      if (vid.currentTime >= sel[1] || vid.ended || vid.paused) return r();
+      requestAnimationFrame(f);
+    };
+    f();
+  });
+  vid.pause(); rec.stop(); await done;
+  return { blob: new Blob(parts, { type: mime.split(';')[0] }), ext: mime.includes('mp4') ? 'mp4' : 'webm' };
+}
+
+const pbar = p => { p = clamp(p, 0, 1); const n = Math.round(p * 24); return '[' + '#'.repeat(n) + '.'.repeat(24 - n) + '] ' + String(Math.round(p * 100)).padStart(3) + '%'; };
+
+let exporting = false;
+async function doExport() {
+  if (!duration || exporting) return;
+  if (sel[1] - sel[0] < 0.01) { status('error: no selection (drag on the waveform)', true); return; }
+  exporting = true; $('exportBtn').disabled = true; stop();
+  const fmt = $('fmt').value, tag = `_${fmtT(sel[0]).replace(/[:.]/g, '')}-${fmtT(sel[1]).replace(/[:.]/g, '')}`;
+  try {
+    let blob, ext;
+    const t0 = performance.now();
+    if (fmt === 'video') {
+      ({ blob, ext } = await recordVideo(p => status(`recording ${pbar(p)}  (real-time)`)));
+    } else if (fmt === 'wav') { blob = encodeWav(sliceSamples()); ext = 'wav'; }
+    else { blob = await encodeMp3(sliceSamples(), +fmt.split('-')[1], p => status(`encoding ${pbar(p)}`)); ext = 'mp3'; }
+    setResult(blob, `${baseName()}${tag}.${ext}`);
+    status(`ok: ${resultName} (${(blob.size / 1048576).toFixed(2)}MB) in ${((performance.now() - t0) / 1000).toFixed(1)}s -> Downloads`);
+    save();
+  } catch (e) { status('error: ' + e.message, true); }
+  exporting = false; $('exportBtn').disabled = false;
+}
+function setResult(blob, name) {
+  if (resultURL) URL.revokeObjectURL(resultURL);
+  resultBlob = blob; resultName = name; resultURL = URL.createObjectURL(blob);
+  $('chipName').textContent = name; $('result').classList.add('on');
+}
+let saveViaPicker = false;   // false = drop straight into Downloads
+async function save() {
+  if (!resultBlob) return;
+  if (window.showSaveFilePicker && saveViaPicker) {
+    try {
+      const h = await showSaveFilePicker({ suggestedName: resultName });
+      const w = await h.createWritable(); await w.write(resultBlob); await w.close();
+      status(`ok: saved ${h.name}`); return;
+    } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a'); a.href = resultURL; a.download = resultName; a.click();
+}
+$('saveBtn').onclick = () => { saveViaPicker = true; save().finally(() => saveViaPicker = false); };
+$('exportBtn').onclick = doExport;
+$('chip').addEventListener('dragstart', e => {
+  e.dataTransfer.setData('DownloadURL', `${resultBlob.type}:${resultName}:${resultURL}`);
+  e.dataTransfer.effectAllowed = 'copy';
+  e.stopPropagation();
+});
+
+// ---------- file input & drag-drop ----------
+$('openBtn').onclick = () => $('fileIn').click();
+$('drop').onclick = () => $('fileIn').click();
+$('fileIn').onchange = e => { load(e.target.files[0]); e.target.value = ''; };
+let dragDepth = 0;
+const hasFiles = e => [...(e.dataTransfer?.types || [])].includes('Files');
+window.addEventListener('dragenter', e => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth++; document.body.classList.add('dragging'); });
+window.addEventListener('dragleave', e => { if (!hasFiles(e)) return; if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dragging'); } });
+window.addEventListener('dragover', e => { if (hasFiles(e)) e.preventDefault(); });
+window.addEventListener('drop', e => {
+  if (!hasFiles(e)) return;
+  e.preventDefault(); dragDepth = 0; document.body.classList.remove('dragging');
+  load(e.dataTransfer.files[0]);
+});
+
+new ResizeObserver(resize).observe($('waveWrap'));
+window.QC = { load, get sel() { return sel; }, set sel(v) { sel = v; syncInputs(); draw(); }, doExport, get result() { return resultBlob; } };
+})();
+</script>
+</body>
+</html>
