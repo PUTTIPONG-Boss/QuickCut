@@ -7,6 +7,9 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>QuickCut</AssemblyName>
+    <Version>1.2.0</Version>
+    <Product>QuickCut</Product>
+    <Description>Fast audio &amp; video trimmer</Description>
     <RootNamespace>QuickCut</RootNamespace>
     <ApplicationIcon>quickcut.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>

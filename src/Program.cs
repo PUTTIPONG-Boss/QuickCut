@@ -16,6 +16,9 @@ static class Program
     static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
+        bool quiet = args.Contains("--quiet");
+        if (args.Contains("--install")) { Installer.Install(quiet); return; }
+        if (args.Contains("--uninstall")) { Installer.Uninstall(quiet); return; }
         Application.Run(new MainForm(args.FirstOrDefault(File.Exists)));
     }
 }

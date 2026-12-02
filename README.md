@@ -70,10 +70,34 @@ Press <kbd>Esc</kbd> to cancel a running export.
 
 ## Getting started
 
+### Install
+
+1. Download `QuickCut.exe` from the [latest release](https://github.com/PUTTIPONG-Boss/QuickCut/releases/latest).
+2. Install it for your user account (no admin rights required):
+
+   ```powershell
+   .\QuickCut.exe --install
+   ```
+
+   This copies QuickCut to `%LOCALAPPDATA%\Programs\QuickCut`, adds Start menu and Desktop shortcuts,
+   lists QuickCut under *Open with* for common audio/video types (your default apps are unchanged),
+   and registers it in **Settings → Apps → Installed apps**.
+
+> QuickCut is also fully portable: you can skip installing and just run `QuickCut.exe` from anywhere.
+
 ### Run
 
-1. Download or build `QuickCut.exe`.
-2. Launch it and drop a file onto the window, **or** drag a file onto `QuickCut.exe`, **or** right-click a media file → *Open with* → QuickCut.
+Launch QuickCut and drop a file onto the window, **or** drag a file onto `QuickCut.exe`, **or** right-click a media file → *Open with* → QuickCut.
+
+### Uninstall
+
+Use any of these:
+
+- **Settings → Apps → Installed apps → QuickCut → Uninstall**
+- Start menu → **Uninstall QuickCut**
+- `QuickCut.exe --uninstall` (add `--quiet` to skip the prompts)
+
+Uninstalling removes the app, its shortcuts, registry entries and cached data. Your exported files are not touched.
 
 ### Build from source
 
@@ -129,7 +153,8 @@ Exported files are named after the source and the selected range, for example `s
 ```
 QuickCut/
 ├── src/
-│   ├── Program.cs          # Window host, WebView2 setup, file-open handling
+│   ├── Program.cs          # Window host, WebView2 setup, file-open handling, FFmpeg runner
+│   ├── Installer.cs        # Per-user --install / --uninstall
 │   ├── QuickCut.csproj     # Single-file publish configuration
 │   ├── quickcut.ico
 │   └── web/
