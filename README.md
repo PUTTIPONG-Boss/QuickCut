@@ -30,7 +30,8 @@ quickcut@local:~$ demo song.mp3█
 - **Drag & drop in, drag & drop out**: drop a file onto the window (or onto `QuickCut.exe`), then drag the exported result straight to your Desktop or any folder.
 - **Waveform editor**: select a range with the mouse, fine-tune the edges, zoom with the scroll wheel, or type exact timestamps.
 - **Instant audio export**: MP3 (128 / 192 / 320 kbps) or lossless WAV, encoded locally in a fraction of a second.
-- **Video support**: trim MP4 / WebM / MOV clips, or extract only the audio from a video.
+- **Instant video trimming with FFmpeg**: lossless stream-copy cuts in a fraction of a second, or frame-accurate re-encodes accelerated by your GPU (NVENC / Quick Sync / AMF). Without FFmpeg, video falls back to built-in real-time capture.
+- **Video support**: trim MP4 / MKV / MOV / WebM clips, or extract only the audio from a video.
 - **Fade in / fade out**: optional 1-second fades on either end.
 - **Keyboard-driven**: every common action has a shortcut.
 - **Fully offline**: no network access, no telemetry, no installer.
@@ -41,13 +42,31 @@ quickcut@local:~$ demo song.mp3█
 | Input | Output |
 |---|---|
 | MP3, WAV, M4A/AAC, OGG, FLAC, OPUS | MP3, WAV |
-| MP4, WebM, MOV, M4V *(codec support depends on WebView2)* | MP4 (H.264/AAC) or WebM, or audio-only MP3/WAV |
+| MP4, MKV, MOV, M4V, WebM | Same container as the source (fast mode), MP4 H.264/AAC (exact mode), or audio-only MP3/WAV |
+
+## Video export modes
+
+| Mode | Speed | Quality | Cut precision | Fades |
+|---|---|---|---|---|
+| **video fast** | Instant (~0.2 s for 30 s of 1080p) | Lossless (stream copy) | Snaps to the nearest keyframe | No |
+| **video exact** | Seconds (GPU-accelerated) | Visually lossless re-encode | Frame-accurate | Yes |
+| *real-time* (no FFmpeg) | Same as clip length | Re-encoded | Approximate | No |
+
+FFmpeg modes are enabled automatically when `ffmpeg.exe` is found. The status bar shows `ffmpeg: on`.
+Press <kbd>Esc</kbd> to cancel a running export.
 
 ## Requirements
 
 - Windows 10 (20H1+) or Windows 11
 - [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0)
 - [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (preinstalled on Windows 11)
+- *Optional, recommended:* [FFmpeg](https://ffmpeg.org/) for instant video trimming
+
+  ```powershell
+  winget install Gyan.FFmpeg
+  ```
+
+  QuickCut looks for `ffmpeg.exe` next to `QuickCut.exe`, on `PATH`, and in the WinGet package folder.
 
 ## Getting started
 
@@ -94,7 +113,8 @@ Exported files are named after the source and the selected range, for example `s
 ┌──────────────── QuickCut.exe (.NET 8 WinForms) ────────────────┐
 │  • dark-themed native window, command-line / "Open with" args  │
 │  • extracts embedded UI to %LOCALAPPDATA%\QuickCut\web         │
-│                                                                │
+│  • runs ffmpeg on the source file's real path for video cuts   │
+│        ▲  web messages (cut / progress / done / cancel)        │
 │   ┌──────────────── WebView2 (system Chromium) ─────────────┐  │
 │   │  web/index.html   UI, waveform, selection, playback     │  │
 │   │  Web Audio API    decode, slice, fade, WAV encode       │  │
@@ -120,17 +140,19 @@ QuickCut/
 
 ## Known limitations
 
-- **Video export runs in real time.** A 30-second clip takes about 30 seconds and is re-encoded. Audio export is near-instant.
+- **Without FFmpeg, video export runs in real time** and is re-encoded.
+- **Fast mode cuts on keyframes**, so the clip may start up to a couple of seconds early. Use *video exact* for frame-accurate cuts.
 - **Audio is resampled to 48 kHz** on load, the highest rate the MP3 encoder supports.
-- **Very long files** (hours) are decoded fully into memory and may use significant RAM.
+- **Very long audio files** (hours) are decoded fully into memory. Videos over 500 MB skip the waveform when FFmpeg is available.
 
 ## Roadmap
 
-- [ ] Lossless, instant video trimming via optional FFmpeg integration
+- [x] Lossless, instant video trimming via optional FFmpeg integration
 - [ ] Multiple selections / batch export
 - [ ] Remember last export folder
 
 ## Acknowledgements
 
 - [lamejs](https://github.com/zhuker/lamejs) for MP3 encoding (LGPL-3.0)
+- [FFmpeg](https://ffmpeg.org/) for video trimming (optional, not bundled)
 - [Microsoft Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)

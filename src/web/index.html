@@ -117,7 +117,7 @@
     </div>
   </section>
 </main>
-<div id="statusBar"><span id="status">ready.</span><span class="sp"></span><span id="info"></span></div>
+<div id="statusBar"><span id="status">ready.</span><span class="sp"></span><span id="info"></span><span id="ffTag"></span></div>
 
 <script>
 (() => {
@@ -147,10 +147,36 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const status = (t, err) => { $('status').textContent = t || ''; $('status').classList.toggle('err', !!err); };
 const baseName = () => file.name.replace(/\.[^.]+$/, '');
 
+// ---------- desktop host bridge (QuickCut.exe / WebView2) ----------
+const host = window.chrome?.webview;
+let caps = { ffmpeg: false }, hostFile = false, msgId = 0, onHostProgress = null;
+const pending = {};
+function hostCall(msg, objs) {
+  if (!host) return Promise.reject(new Error('no host'));
+  return new Promise((res, rej) => {
+    const id = ++msgId; pending[id] = { res, rej }; msg.id = id;
+    objs ? host.postMessageWithAdditionalObjects(msg, objs) : host.postMessage(msg);
+  });
+}
+host?.addEventListener('message', e => {
+  const m = e.data;
+  if (m.type === 'progress') return onHostProgress?.(m.p);
+  const p = pending[m.id]; if (!p) return;
+  delete pending[m.id];
+  m.type === 'error' ? p.rej(new Error(m.msg)) : p.res(m);
+});
+const capsReady = host ? hostCall({ type: 'caps' }).then(c => caps = c).catch(() => {}) : Promise.resolve();
+
 // ---------- loading ----------
-async function load(f) {
+async function load(f, hostHasPath = false) {
   if (!f) return;
   stop();
+  await capsReady;
+  // tell the host which real file this is, so ffmpeg can cut it directly
+  hostFile = hostHasPath;
+  if (!hostFile && host) {
+    try { hostFile = (await hostCall({ type: 'register' }, [f])).ok; } catch { hostFile = false; }
+  }
   file = f; isVideo = f.type.startsWith('video') || /\.(mp4|mov|mkv|webm|avi|m4v)$/i.test(f.name);
   $('fname').textContent = f.name;
   $('drop').classList.add('hidden');
@@ -170,6 +196,8 @@ async function load(f) {
     duration = vid.duration;
   }
   try {
+    // huge videos: skip the in-memory audio decode (no waveform) when ffmpeg can cut them directly
+    if (isVideo && caps.ffmpeg && hostFile && f.size > 500 * 1048576) throw new Error('skip');
     const ab = await f.arrayBuffer();
     buffer = await AC.decodeAudioData(ab);
     if (!isVideo) duration = buffer.duration;
@@ -200,9 +228,15 @@ function buildPeaks() {
 function buildFormats() {
   const f = $('fmt'); f.innerHTML = '';
   const opts = [];
-  if (isVideo) opts.push(['video', 'video .' + (pickVideoMime().includes('mp4') ? 'mp4' : 'webm')]);
+  const useFf = isVideo && caps.ffmpeg && hostFile;
+  if (useFf) {
+    const ext = (file.name.match(/\.[^.]+$/) || ['.mp4'])[0].toLowerCase();
+    opts.push(['ff-copy', `video fast ${ext} · instant, lossless (keyframe cut)`],
+              ['ff-exact', 'video exact .mp4 · frame-accurate, re-encode']);
+  } else if (isVideo) opts.push(['video', 'video .' + (pickVideoMime().includes('mp4') ? 'mp4' : 'webm') + ' · real-time']);
   if (buffer) opts.push(['mp3-192', 'mp3 192k'], ['mp3-320', 'mp3 320k'], ['mp3-128', 'mp3 128k'], ['wav', 'wav lossless']);
-  for (const [v, t] of opts) f.add(new Option(isVideo && v !== 'video' ? 'audio only: ' + t : t, v));
+  for (const [v, t] of opts) f.add(new Option(isVideo && !/^(video|ff-)/.test(v) ? 'audio only: ' + t : t, v));
+  $('ffTag').textContent = caps.ffmpeg ? 'ffmpeg: on' : (host ? 'ffmpeg: not found' : '');
   const saved = localStorage.getItem('qc-fmt-' + (isVideo ? 'v' : 'a'));
   if (saved && opts.some(o => o[0] === saved)) f.value = saved;
 }
@@ -398,6 +432,7 @@ for (const [id, i] of [['tStart', 0], ['tEnd', 1]]) {
 }
 
 window.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && exporting && host) { host.postMessage({ type: 'cancel' }); return; }
   if (!duration || e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
   const k = e.key.toLowerCase();
   if (e.code === 'Space') { e.preventDefault(); playing ? stop() : (e.shiftKey ? play(cursor, duration) : play(sel[0], sel[1])); }
@@ -503,6 +538,18 @@ async function doExport() {
   try {
     let blob, ext;
     const t0 = performance.now();
+    if (fmt.startsWith('ff-')) {
+      const mode = fmt.slice(3);
+      status(mode === 'copy' ? 'cutting (stream copy)...' : `encoding ${pbar(0)}  [esc] cancel`);
+      onHostProgress = p => mode === 'exact' && status(`encoding ${pbar(p)}  [esc] cancel`);
+      const r = await hostCall({ type: 'cut', mode, start: sel[0], end: sel[1], name: baseName() + tag,
+        fadeIn: $('fadeIn').checked, fadeOut: $('fadeOut').checked, hasAudio: !!buffer }).finally(() => onHostProgress = null);
+      setNativeResult(r.name);
+      const fadeNote = mode === 'copy' && ($('fadeIn').checked || $('fadeOut').checked) ? ' (fades need "video exact")' : '';
+      status(`ok: ${r.name} (${(r.size / 1048576).toFixed(2)}MB) in ${((performance.now() - t0) / 1000).toFixed(1)}s -> Downloads${fadeNote}`);
+      exporting = false; $('exportBtn').disabled = false;
+      return;
+    }
     if (fmt === 'video') {
       ({ blob, ext } = await recordVideo(p => status(`recording ${pbar(p)}  (real-time)`)));
     } else if (fmt === 'wav') { blob = encodeWav(sliceSamples()); ext = 'wav'; }
@@ -513,13 +560,22 @@ async function doExport() {
   } catch (e) { status('error: ' + e.message, true); }
   exporting = false; $('exportBtn').disabled = false;
 }
+let nativeResult = false;    // true = file already written to disk by ffmpeg
 function setResult(blob, name) {
   if (resultURL) URL.revokeObjectURL(resultURL);
-  resultBlob = blob; resultName = name; resultURL = URL.createObjectURL(blob);
+  resultBlob = blob; resultName = name; resultURL = URL.createObjectURL(blob); nativeResult = false;
   $('chipName').textContent = name; $('result').classList.add('on');
+  $('saveBtn').textContent = 'save as';
+}
+function setNativeResult(name) {
+  if (resultURL) URL.revokeObjectURL(resultURL);
+  resultBlob = null; resultURL = null; resultName = name; nativeResult = true;
+  $('chipName').textContent = name; $('result').classList.add('on');
+  $('saveBtn').textContent = 'show in folder';
 }
 let saveViaPicker = false;   // false = drop straight into Downloads
 async function save() {
+  if (nativeResult) { hostCall({ type: 'reveal' }).catch(() => {}); return; }
   if (!resultBlob) return;
   if (window.showSaveFilePicker && saveViaPicker) {
     try {
@@ -532,7 +588,12 @@ async function save() {
 }
 $('saveBtn').onclick = () => { saveViaPicker = true; save().finally(() => saveViaPicker = false); };
 $('exportBtn').onclick = doExport;
+// ffmpeg output lives on disk: let the host start a real Explorer file drag
+$('chip').addEventListener('mousedown', e => {
+  if (nativeResult && e.button === 0) { e.preventDefault(); host?.postMessage({ type: 'dragout' }); }
+});
 $('chip').addEventListener('dragstart', e => {
+  if (nativeResult) { e.preventDefault(); return; }
   e.dataTransfer.setData('DownloadURL', `${resultBlob.type}:${resultName}:${resultURL}`);
   e.dataTransfer.effectAllowed = 'copy';
   e.stopPropagation();
